@@ -4055,7 +4055,7 @@ function describeScmError(cause) {
     }
 
     /**
-     * Status-bar list picker (language mode, EOL, encoding) — Cursor-style:
+     * Status-bar list picker (language mode, EOL, encoding):
      * a search field, keyboard navigation and a checkmark on the active value.
      * `head` renders the encoding mode toggle («открыть» / «сохранить»).
      */
