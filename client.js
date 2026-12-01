@@ -1110,10 +1110,10 @@ function describeScmError(cause) {
       return describeError(cause)
     }
 
-    function ScmBranchIcon() {
+    function ScmBranchIcon({ size = 15 } = {}) {
       return h(
         'svg',
-        { width: '15', height: '15', viewBox: '0 0 16 16', 'aria-hidden': 'true' },
+        { width: String(size), height: String(size), viewBox: '0 0 16 16', 'aria-hidden': 'true' },
         h('path', { fill: 'none', stroke: 'currentColor', strokeWidth: '1.3', d: 'M4 2.5v7M4 13.2v-.4M4.8 5.5h3.7a3 3 0 0 1 3 3v4.7M11.5 2.5v.6M11.5 2.2a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2M4 1.4a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2M4 12.4a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2' }),
       )
     }
@@ -6734,12 +6734,23 @@ function terminalClearKeys(profile) {
  * page reload finds them again through `termList`; the reader keeps a byte
  * offset per terminal and long-polls for new output.
  */
-function PtyPanel({ sessionId, call, height }) {
+function PtyPanel({ sessionId, call, height, onQuoteTerminal }) {
   const [terminals, setTerminals] = React.useState([])
   const [activeId, setActiveId] = React.useState(undefined)
   const [profiles, setProfiles] = React.useState(undefined)
   const [profileMenu, setProfileMenu] = React.useState(false)
   const [error, setError] = React.useState('')
+  // Right-click on a selection quotes those lines into the chat composer;
+  // without a selection the browser's own terminal menu stays untouched.
+  const [quoteMenu, setQuoteMenu] = React.useState(undefined)
+  React.useEffect(() => {
+    if (quoteMenu === undefined) return undefined
+    const onKey = (event) => {
+      if (event.key === 'Escape') setQuoteMenu(undefined)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [quoteMenu])
   // AI predictions are opt-in: the lightbulb only appears after the user
   // turns the toggle on, and the choice is saved in the session state.
   const [hintsOn, setHintsOn] = React.useState(false)
@@ -7285,6 +7296,18 @@ function PtyPanel({ sessionId, call, height }) {
                 hidden: item.id !== activeId,
                 className: 'dsh-ide-pty-screen',
                 onClick: () => engineOf(item.id)?.term.focus(),
+                onContextMenu: (event) => {
+                  const term = engineOf(item.id)?.term
+                  if (term === undefined || term.hasSelection() !== true) return
+                  event.preventDefault()
+                  // Same clamp as the tree's menuPoint: keep the one-item menu
+                  // inside the viewport.
+                  setQuoteMenu({
+                    x: Math.max(4, Math.min(event.clientX, window.innerWidth - 240)),
+                    y: Math.max(4, Math.min(event.clientY, window.innerHeight - 280)),
+                    text: term.getSelection(),
+                  })
+                },
                 ref: (node) => {
                   if (node === null) hostsRef.current.delete(item.id)
                   else hostsRef.current.set(item.id, node)
@@ -7345,6 +7368,41 @@ function PtyPanel({ sessionId, call, height }) {
           (profiles ?? []).length === 0 ? h('span', { className: 'dsh-ide-pty-empty' }, menuText('Профили не найдены', 'No profiles found')) : null,
         )
       : null,
+    quoteMenu === undefined
+      ? null
+      : h(
+          'div',
+          {
+            className: 'dsh-ide-menu-shield',
+            onClick: () => setQuoteMenu(undefined),
+            onContextMenu: (event) => {
+              event.preventDefault()
+              setQuoteMenu(undefined)
+            },
+          },
+          h(
+            'div',
+            {
+              className: 'dsh-ide-context',
+              style: { left: `${quoteMenu.x}px`, top: `${quoteMenu.y}px` },
+              role: 'menu',
+              onClick: (event) => event.stopPropagation(),
+            },
+            h(
+              'button',
+              {
+                type: 'button',
+                role: 'menuitem',
+                className: 'dsh-ide-menu-item',
+                onClick: () => {
+                  setQuoteMenu(undefined)
+                  onQuoteTerminal?.(quoteMenu.text)
+                },
+              },
+              h('span', { className: 'dsh-ide-menu-label' }, menuText('Добавить строки в чат', 'Add lines to chat')),
+            ),
+          ),
+        ),
   )
 }
 
@@ -7837,6 +7895,18 @@ function IdeBody(props) {
       // live in `text`; `summary` only controls how the draft displays it (see
       // docs/dsh-code-editor.md, «Строки в чат»). Nothing is sent to the model:
       // the user still has to press the ordinary send control.
+      //
+      // Host ≥0.2.2-rc.5 renders the chip from a QuoteSummary object
+      // {label, title, detail?, body}: the chip shows label + body preview, the
+      // hover card shows title/detail/body. A bare string leaves every field
+      // undefined and collapses the chip to just the «"» mark, so strings are
+      // wrapped into the object form here — one funnel for every «в чат» call
+      // site (terminal selection, SCM diff, conversation, editor fragments).
+      const quoteSummaryOf = (summary, text) => {
+        if (summary === undefined || summary === null || summary === '') return undefined
+        if (typeof summary === 'object') return summary
+        return { label: String(summary), title: String(summary), body: text }
+      }
       const insertQuote = (text, summary) => {
         const actions = props && props.inputActions
         if (!actions || typeof actions.insertQuote !== 'function') {
@@ -7845,7 +7915,7 @@ function IdeBody(props) {
         }
         let accepted = false
         try {
-          accepted = actions.insertQuote(text, summary) === true
+          accepted = actions.insertQuote(text, quoteSummaryOf(summary, text)) === true
         } catch (cause) {
           setStatus({ kind: 'error', message: messageOf(cause) })
           return false
@@ -11922,6 +11992,7 @@ function IdeBody(props) {
               sessionId: stateRef.current.sessionId,
               call,
               height: panelHeight,
+              onQuoteTerminal: (text) => insertQuote(text, menuText('Вывод терминала', 'Terminal output')),
             }) },
         plansOpen && { id: 'plans', label: menuText('Планы', 'Plans'), body: h(PlansPanel, {
               sessionId: stateRef.current.sessionId,
@@ -12386,7 +12457,7 @@ function IdeBody(props) {
                   setStructureOpen(false)
                 },
               },
-              h(ScmBranchIcon, { size: 18 }),
+              h(ScmBranchIcon, { size: 22 }),
             ),
             h(
               'button',
@@ -12405,7 +12476,7 @@ function IdeBody(props) {
               },
               h(
                 'svg',
-                { width: '18', height: '18', viewBox: '0 0 16 16', 'aria-hidden': 'true' },
+                { width: '22', height: '22', viewBox: '0 0 16 16', 'aria-hidden': 'true' },
                 h('path', {
                   fill: 'none',
                   stroke: 'currentColor',
@@ -12429,7 +12500,16 @@ function IdeBody(props) {
                   setStructureOpen(false)
                 },
               },
-              h('span', { className: 'dsh-ide-activity-glyph' }, '🔍'),
+              h(
+                'svg',
+                { width: '22', height: '22', viewBox: '0 0 16 16', 'aria-hidden': 'true' },
+                h('path', {
+                  fill: 'none',
+                  stroke: 'currentColor',
+                  strokeWidth: '1.3',
+                  d: 'M7 2.6a4.4 4.4 0 1 0 0 8.8 4.4 4.4 0 0 0 0-8.8zM10.4 10.4 14 14',
+                }),
+              ),
             ),
             h(
               'button',
@@ -12446,7 +12526,16 @@ function IdeBody(props) {
                   setChangesOpen((open) => !open)
                 },
               },
-              h('span', { className: 'dsh-ide-activity-glyph' }, '🕘'),
+              h(
+                'svg',
+                { width: '22', height: '22', viewBox: '0 0 16 16', 'aria-hidden': 'true' },
+                h('path', {
+                  fill: 'none',
+                  stroke: 'currentColor',
+                  strokeWidth: '1.3',
+                  d: 'M8 2.8a5.2 5.2 0 1 0 0 10.4 5.2 5.2 0 1 0 0-10.4M8 5.4V8l2.2 1.3',
+                }),
+              ),
             ),
             h(
               'button',
@@ -12465,7 +12554,7 @@ function IdeBody(props) {
               },
               h(
                 'svg',
-                { width: '18', height: '18', viewBox: '0 0 16 16', 'aria-hidden': 'true' },
+                { width: '22', height: '22', viewBox: '0 0 16 16', 'aria-hidden': 'true' },
                 h('path', {
                   fill: 'none',
                   stroke: 'currentColor',
@@ -12484,7 +12573,16 @@ function IdeBody(props) {
                 title: 'Настройки IDE',
                 onClick: openSettings,
               },
-              h('span', { className: 'dsh-ide-activity-glyph' }, '⚙'),
+              h(
+                'svg',
+                { width: '22', height: '22', viewBox: '0 0 16 16', 'aria-hidden': 'true' },
+                h('path', {
+                  fill: 'none',
+                  stroke: 'currentColor',
+                  strokeWidth: '1.3',
+                  d: 'M8 3a5 5 0 1 0 0 10 5 5 0 1 0 0-10M8 5.7a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 1 0 0-4.6M13 8h1.5M11.54 11.54l1.06 1.06M8 13v1.5M4.46 11.54l-1.06 1.06M3 8H1.5M4.46 4.46 3.4 3.4M8 3V1.5M11.54 4.46l1.06-1.06',
+                }),
+              ),
             ),
           ),
           // On a phone the explorer is a drawer over the editor, with a scrim
@@ -13675,9 +13773,9 @@ function IdeBody(props) {
 .dsh-ide-model-ok { color:#89d185; }
 .dsh-ide-model-foot { margin-top:10px; text-align:center; color:var(--ide-muted); font-size:11px; }
 .dsh-ide-body { display:flex; flex:1 1 auto; min-height:0; }
-.dsh-ide-activity { display:flex; flex-direction:column; align-items:center; gap:2px; flex:0 0 36px; width:36px;
+.dsh-ide-activity { display:flex; flex-direction:column; align-items:center; gap:2px; flex:0 0 42px; width:42px;
   padding:4px 0; background:var(--ide-panel-2); border-right:1px solid var(--ide-border); }
-.dsh-ide-activity-button { display:flex; align-items:center; justify-content:center; width:30px; height:30px; border:0;
+.dsh-ide-activity-button { display:flex; align-items:center; justify-content:center; width:34px; height:34px; border:0;
   border-radius:4px; background:transparent; color:var(--ide-muted); cursor:pointer; padding:0; }
 .dsh-ide-activity-button:hover { color:var(--ide-text); background:var(--ide-hover); }
 .dsh-ide-activity-button-active { color:var(--ide-text); box-shadow:inset 2px 0 0 var(--ide-accent); }

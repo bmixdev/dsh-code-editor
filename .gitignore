@@ -9,6 +9,9 @@ Thumbs.db
 tools/
 temp/
 
+# Investigation scratch (asar slices, extracted bundles, PTY probes).
+scratch/
+
 # Compatibility shim for a host process started before the ide/ -> editor/ move:
 # it still serves /ide/vs from ide/vendor. Remove after the next DSH restart.
 ide/
