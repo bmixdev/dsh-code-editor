@@ -1093,7 +1093,9 @@ window.__ModuleLoader__.load({
             const actions = props.inputActions
             const activeEditor = current.editor
             if (activeEditor === undefined || current.document === undefined) return
-            if (!actions || typeof actions.insertQuote !== 'function') {
+            if (!actions
+              || (typeof actions.insertQuote !== 'function'
+                && (typeof actions.captureInsertion !== 'function' || typeof actions.insertText !== 'function'))) {
               setNotice('Чат недоступен в этой панели')
               return
             }
@@ -1124,9 +1126,15 @@ window.__ModuleLoader__.load({
               detail: relativePath,
               body: selected,
             }
+            // Hosts before 0.2.2-rc.1 have no `insertQuote`; there the quote
+            // goes in as the plain blockquote text a quote chip serializes to.
+            const quoteBlockTextOf = (value) => String(value ?? '').replace(/\r\n?/gu, '\n')
+              .split('\n').map((line) => `> ${line}`).join('\n')
             let accepted = false
             try {
-              accepted = actions.insertQuote(text, summary) === true
+              accepted = typeof actions.insertQuote === 'function'
+                ? actions.insertQuote(text, summary) === true
+                : actions.insertText(quoteBlockTextOf(text), actions.captureInsertion()) === true
             } catch (cause) {
               setNotice(cause instanceof Error ? cause.message : String(cause))
               return

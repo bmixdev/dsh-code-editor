@@ -7907,15 +7907,25 @@ function IdeBody(props) {
         if (typeof summary === 'object') return summary
         return { label: String(summary), title: String(summary), body: text }
       }
+      // Hosts before 0.2.2-rc.1 have no `insertQuote` on `inputActions`. There
+      // the fallback inserts the quote as plain text: the exact blockquote a
+      // quote chip serializes to (CRLF→LF, "> " before every line), placed at
+      // the composer caret captured by `captureInsertion()`.
+      const quoteBlockTextOf = (value) => String(value ?? '').replace(/\r\n?/gu, '\n')
+        .split('\n').map((line) => `> ${line}`).join('\n')
       const insertQuote = (text, summary) => {
         const actions = props && props.inputActions
-        if (!actions || typeof actions.insertQuote !== 'function') {
+        if (!actions
+          || (typeof actions.insertQuote !== 'function'
+            && (typeof actions.captureInsertion !== 'function' || typeof actions.insertText !== 'function'))) {
           setStatus({ kind: 'error', message: 'Чат недоступен в этой панели' })
           return false
         }
         let accepted = false
         try {
-          accepted = actions.insertQuote(text, quoteSummaryOf(summary, text)) === true
+          accepted = typeof actions.insertQuote === 'function'
+            ? actions.insertQuote(text, quoteSummaryOf(summary, text)) === true
+            : actions.insertText(quoteBlockTextOf(text), actions.captureInsertion()) === true
         } catch (cause) {
           setStatus({ kind: 'error', message: messageOf(cause) })
           return false

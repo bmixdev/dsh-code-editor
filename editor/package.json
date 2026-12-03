@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-code-editor",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "private": true,
   "type": "module",
   "description": "Secondary, optional Monaco code editor tab for DeepSeek Harness: workspace file tree, AI inline completions with a provider/model chooser, in-app settings, guarded save and quote-to-chat. It opens from the Edit button in the document preview; the repository's main plugin is @local/dsh-ide.",
@@ -42,7 +42,7 @@
   },
   "engines": {
     "node": ">=22",
-    "dsh": ">=0.2.2-rc.1 <0.3.0"
+    "dsh": ">=0.2.1-rc.2 <0.3.0"
   },
   "dsh": {
     "bundle": {
