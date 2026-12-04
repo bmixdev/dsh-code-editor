@@ -7162,6 +7162,9 @@ function PtyPanel({ sessionId, call, height, onQuoteTerminal }) {
 
   // On mount: adopt whatever the Host still runs; otherwise create the first
   // terminal in the default profile, the way VS Code opens one for you.
+  // `listReady` says the first `termList` answer has landed: until then an
+  // empty `terminals` says nothing about what the Host still runs.
+  const [listReady, setListReady] = React.useState(false)
   React.useEffect(() => {
     if (call === undefined || sessionId === undefined) return
     let cancelled = false
@@ -7180,6 +7183,7 @@ function PtyPanel({ sessionId, call, height, onQuoteTerminal }) {
         if (!cancelled) setProfiles([])
       }
       await refreshList()
+      if (!cancelled) setListReady(true)
     })()
     return () => {
       cancelled = true
@@ -7187,11 +7191,13 @@ function PtyPanel({ sessionId, call, height, onQuoteTerminal }) {
   }, [call, sessionId, refreshList])
 
   React.useEffect(() => {
-    if (profiles === undefined || terminals.length > 0 || activeId !== undefined) return
+    // Create only after the list refresh: otherwise a still-loading list looks
+    // empty and every IDE reopen piles another tab on top of the live ones.
+    if (profiles === undefined || !listReady || terminals.length > 0 || activeId !== undefined) return
     if (profiles.length === 0) return
     const preferred = profiles.find((profile) => profile.id === 'powershell') ?? profiles[0]
     void createTerminal(preferred.id)
-  }, [profiles, terminals.length, activeId, createTerminal])
+  }, [profiles, listReady, terminals.length, activeId, createTerminal])
 
   // Tear down readers when the panel unmounts; the processes stay alive on
   // the Host so a reopened panel (or reload) can adopt them again.
@@ -14922,7 +14928,7 @@ function IdeBody(props) {
     const plugin = {
       // Small, pure pieces of the Git panel are testable without a browser;
       // the module loader gives the tests exactly this object.
-      __test: { layoutGraph, scmSections, scmGroupsOf, scmLetter, describeScmError, terminalBlock, debugBlock, notesBlock, tourStep, tourAdd, tourMove, tourRemove, tourProgress, snoozeLabel, fileExtension, tabExtensionDisabled, splitCandidate, crossFileCandidate, diagnosticContext, wordAt, symbolReferences, renamePlan, lineAttribution },
+      __test: { layoutGraph, scmSections, scmGroupsOf, scmLetter, describeScmError, terminalBlock, debugBlock, notesBlock, tourStep, tourAdd, tourMove, tourRemove, tourProgress, snoozeLabel, fileExtension, tabExtensionDisabled, splitCandidate, crossFileCandidate, diagnosticContext, wordAt, symbolReferences, renamePlan, lineAttribution, ptyPanel: PtyPanel },
       inject: ['slots', 'sidebarRight', 'sidebarRightTabs', 'theme'],
       apply(ctx) {
         services = {

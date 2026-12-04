@@ -639,6 +639,7 @@ test('the stylesheet carries the phone layout rules', async () => {
 function createHookReact() {
   let slots = []
   let effects = []
+  let memos = []
   let cursor = 0
   let component
   let props
@@ -679,7 +680,10 @@ function createHookReact() {
       return [
         slots[index],
         (value) => {
-          slots[index] = typeof value === 'function' ? value(slots[index]) : value
+          const next = typeof value === 'function' ? value(slots[index]) : value
+          // React bails out when the state is set to the value it already has.
+          if (Object.is(next, slots[index])) return
+          slots[index] = next
           schedule()
         },
       ]
@@ -689,8 +693,19 @@ function createHookReact() {
       const previous = effects[index]
       effects[index] = { fn, deps, prev: previous?.prev, cleanup: previous?.cleanup }
     },
-    useCallback: (fn) => fn,
-    useMemo: (factory) => factory(),
+    // React keeps the memoized value while the deps stay shallowly equal; a
+    // fresh identity every render would re-run dependent effects forever.
+    useCallback(fn, deps) {
+      return this.useMemo(() => fn, deps)
+    },
+    useMemo(factory, deps) {
+      const index = cursor++
+      const previous = memos[index]
+      if (previous !== undefined && sameDeps(previous.deps, deps)) return previous.value
+      const value = factory()
+      memos[index] = { deps, value }
+      return value
+    },
     useRef: (value) => ({ current: value }),
   }
   return {
@@ -700,6 +715,7 @@ function createHookReact() {
       props = nextProps
       slots = []
       effects = []
+      memos = []
       queued = false
       render()
       return { getTree: () => tree }
@@ -1092,6 +1108,40 @@ test('the symbol list marks definitions apart from references in open tabs', asy
     ],
   )
   assert.deepEqual(symbolReferences(tabs, ''), [])
+})
+
+test('the terminal panel adopts the existing terminals instead of creating a new tab', async () => {
+  const created = []
+  const calls = []
+  const delay = (value, ms) => new Promise((resolve) => setTimeout(() => resolve(value), ms))
+  const call = (method, payload) => {
+    calls.push(method)
+    if (method === 'state') return delay({ state: {} }, 1)
+    if (method === 'termProfiles') return delay({ profiles: [{ id: 'powershell', label: 'PowerShell', available: true }] }, 2)
+    if (method === 'termList') return delay({ terminals: [{ id: 't-old', profile: 'powershell', cwd: 'C:\\x', alive: true }] }, 6)
+    if (method === 'termCreate') {
+      created.push(payload.profile)
+      return delay({ id: 't-new', profile: payload.profile }, 6)
+    }
+    return delay({}, 0)
+  }
+  const renderer = createHookReact()
+  const { plugin } = await loadPlugin({
+    react: renderer.React,
+    timers: {
+      setTimeout,
+      clearTimeout,
+      Terminal: { Terminal: function FakeTerminal() {} },
+      FitAddon: { FitAddon: function FakeFitAddon() {} },
+    },
+  })
+  assert.ok(plugin.__test.ptyPanel, 'the panel is exported for the test')
+
+  renderer.mount(plugin.__test.ptyPanel, { sessionId: 'session-1', call })
+  await new Promise((resolve) => setTimeout(resolve, 60))
+
+  assert.ok(calls.includes('termList'), 'the panel asks the host for live terminals')
+  assert.deepEqual(created, [], 'a terminal the host still runs must not spawn a second tab')
 })
 
 test('rename preview rewrites whole words in open JS files before applying', async () => {
