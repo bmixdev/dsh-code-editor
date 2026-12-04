@@ -1164,15 +1164,9 @@ window.__ModuleLoader__.load({
 
                 const offset = model.getOffsetAt(position)
                 const full = model.getValue()
-                // The baseline to replace: the last buffer that preceded real
-                // typing, or — when the user simply paused — the buffer on screen
-                // when the debounce started. Measuring either against the live
-                // buffer would count our own wait as the model's latency.
-                const committed = runtime.current.committedText
-                const baseline =
-                  committed === undefined || Date.now() - runtime.current.committedAt > 30000 || committed === full
-                    ? { text: full, offset }
-                    : { text: committed, offset: runtime.current.committedOffset }
+                // Ask the model to continue the buffer the user is looking at.
+                // The committed snapshot is only for latency accounting; using
+                // it here would hide everything typed since the last suggestion.
                 const selection = editor.getSelection()
                 const selectedText = selection === null || selection.isEmpty() ? '' : model.getValueInRange(selection)
                 const versionId = model.getVersionId()
@@ -1190,8 +1184,8 @@ window.__ModuleLoader__.load({
                     id: current.id,
                     sessionId: runtime.current.sessionId,
                     token: current.token,
-                    text: baseline.text,
-                    offset: baseline.offset,
+                    text: full,
+                    offset,
                     selection: selectedText,
                     contextLeft: runtime.current.contextLeft,
                     contextRight: runtime.current.contextRight,
